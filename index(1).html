@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=1920, initial-scale=1.0">
+    <meta name="description" content="Sistema de exibição de eventos OAB Piauí para TV">
+    <meta name="author" content="OAB Piauí">
+    <title>Agenda OAB Piauí - Eventos</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            width: 1920px;
+            height: 1080px;
+            overflow: hidden;
+            position: relative;
+        }
+
+        .background {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 50%, #f093fb 100%);
+            background-size: 400% 400%;
+            animation: gradientShift 20s ease infinite;
+            z-index: 1;
+        }
+
+        .background::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: radial-gradient(circle at 30% 50%, rgba(255, 255, 255, 0.1) 0%, transparent 50%),
+                        radial-gradient(circle at 70% 50%, rgba(255, 255, 255, 0.05) 0%, transparent 50%);
+            animation: floatCircles 15s ease-in-out infinite;
+        }
+
+        @keyframes gradientShift {
+            0% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+
+        @keyframes floatCircles {
+            0%, 100% { transform: translate(0, 0); }
+            50% { transform: translate(30px, -30px); }
+        }
+
+        .container {
+            position: relative;
+            z-index: 2;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 80px;
+        }
+
+        .slide {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            opacity: 0;
+            transform: translateY(40px);
+            transition: opacity 1.2s ease, transform 1.2s ease;
+        }
+
+        .slide.active {
+            opacity: 1;
+            transform: translateY(0);
+        }
+
+        .slide.exit {
+            opacity: 0;
+            transform: translateY(-40px);
+        }
+
+        .event-title {
+            font-size: 120px;
+            font-weight: 800;
+            color: #ffffff;
+            text-align: center;
+            line-height: 1.1;
+            margin-bottom: 60px;
+            text-shadow: 0 4px 30px rgba(0, 0, 0, 0.3);
+            max-width: 90%;
+            letter-spacing: -2px;
+        }
+
+        .event-details {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 24px;
+        }
+
+        .detail-row {
+            display: flex;
+            align-items: center;
+            gap: 40px;
+            font-size: 52px;
+            font-weight: 400;
+            color: rgba(255, 255, 255, 0.95);
+            text-shadow: 0 2px 20px rgba(0, 0, 0, 0.2);
+        }
+
+        .detail-item {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+        }
+
+        .separator {
+            width: 6px;
+            height: 6px;
+            background: rgba(255, 255, 255, 0.6);
+            border-radius: 50%;
+        }
+
+        .date-text {
+            font-weight: 600;
+            letter-spacing: 0.5px;
+        }
+
+        .time-text {
+            font-weight: 500;
+        }
+
+        .location-text {
+            font-size: 48px;
+            font-weight: 300;
+            color: rgba(255, 255, 255, 0.85);
+            margin-top: 20px;
+            letter-spacing: 1px;
+        }
+
+        .loading {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 48px;
+            color: white;
+            font-weight: 300;
+        }
+
+        .progress-bar {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            height: 6px;
+            background: rgba(255, 255, 255, 0.9);
+            width: 0%;
+            transition: width 0.1s linear;
+            z-index: 3;
+            box-shadow: 0 0 20px rgba(255, 255, 255, 0.5);
+        }
+
+        @keyframes slideProgress {
+            from { width: 0%; }
+            to { width: 100%; }
+        }
+    </style>
+</head>
+<body>
+    <div class="background"></div>
+    <div class="container" id="container">
+        <div class="loading" id="loading">Carregando eventos...</div>
+    </div>
+    <div class="progress-bar" id="progressBar"></div>
+
+    <script>
+        const API_URL = 'https://quixotic-poodle-363.convex.site/api/tv/events';
+        const SLIDE_DURATION = 10000; // 10 segundos por slide
+        const REFRESH_INTERVAL = 300000; // Atualiza eventos a cada 5 minutos
+
+        let eventos = [];
+        let currentIndex = 0;
+        let slideInterval;
+        let progressInterval;
+
+        // Eventos de exemplo (fallback se a API não responder)
+        const eventosExemplo = [
+            {
+                title: "Palestra: Direitos Trabalhistas na Era Digital",
+                formattedDate: "15 de Fevereiro de 2026",
+                formattedTime: "14:30",
+                local: "Auditório Principal - OAB/PI"
+            },
+            {
+                title: "Workshop: Advocacia 4.0",
+                formattedDate: "18 de Fevereiro de 2026",
+                formattedTime: "09:00",
+                local: "Sala de Treinamento"
+            },
+            {
+                title: "Seminário de Direito Empresarial",
+                formattedDate: "20 de Fevereiro de 2026",
+                formattedTime: "15:00",
+                local: "Centro de Convenções"
+            },
+            {
+                title: "Curso: Prática Processual Civil",
+                formattedDate: "22 de Fevereiro de 2026",
+                formattedTime: "08:30",
+                local: "Sala 201 - OAB/PI"
+            },
+            {
+                title: "Mesa Redonda: Ética Profissional",
+                formattedDate: "25 de Fevereiro de 2026",
+                formattedTime: "16:00",
+                local: "Auditório Principal"
+            }
+        ];
+
+        // Função para buscar eventos da API
+        async function fetchEventos() {
+            try {
+                const response = await fetch(API_URL, {
+                    method: 'GET',
+                    headers: {
+                        'Accept': 'application/json',
+                        'Content-Type': 'application/json'
+                    }
+                });
+                
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                
+                const data = await response.json();
+                
+                // Verifica se retornou dados válidos com a estrutura correta
+                if (data.success && data.data && Array.isArray(data.data.events) && data.data.events.length > 0) {
+                    eventos = data.data.events;
+                    console.log('✅ Eventos carregados da API:', eventos.length);
+                    return true;
+                }
+                
+                // Se não há eventos, usa exemplos
+                console.warn('⚠️ Nenhum evento retornado da API, usando eventos de exemplo');
+                eventos = eventosExemplo;
+                return true;
+                
+            } catch (error) {
+                console.error('❌ Erro ao buscar eventos da API:', error);
+                console.log('📋 Usando eventos de exemplo');
+                eventos = eventosExemplo;
+                return true;
+            }
+        }
+
+        // Função para criar slide
+        function criarSlide(evento) {
+            const slide = document.createElement('div');
+            slide.className = 'slide';
+            
+            // A API já retorna data e hora formatadas
+            const dataFormatada = evento.formattedDate || '';
+            const horaFormatada = evento.formattedTime || '';
+            
+            let detailsHTML = '';
+            
+            if (dataFormatada || horaFormatada || evento.local || evento.location) {
+                detailsHTML = '<div class="event-details"><div class="detail-row">';
+                
+                if (dataFormatada) {
+                    detailsHTML += `<div class="detail-item"><span class="date-text">${dataFormatada}</span></div>`;
+                }
+                
+                if (horaFormatada) {
+                    if (dataFormatada) detailsHTML += '<div class="separator"></div>';
+                    detailsHTML += `<div class="detail-item"><span class="time-text">${horaFormatada}</span></div>`;
+                }
+                
+                detailsHTML += '</div>';
+                
+                const localEvento = evento.local || evento.location || '';
+                if (localEvento) {
+                    detailsHTML += `<div class="location-text">${localEvento}</div>`;
+                }
+                
+                detailsHTML += '</div>';
+            }
+            
+            slide.innerHTML = `
+                <div class="event-title">${evento.title || evento.nome || 'Evento'}</div>
+                ${detailsHTML}
+            `;
+            
+            return slide;
+        }
+
+        // Função para animar barra de progresso
+        function animarProgress() {
+            const progressBar = document.getElementById('progressBar');
+            progressBar.style.width = '0%';
+            progressBar.style.transition = 'none';
+            
+            setTimeout(() => {
+                progressBar.style.transition = `width ${SLIDE_DURATION}ms linear`;
+                progressBar.style.width = '100%';
+            }, 50);
+        }
+
+        // Função para mostrar próximo slide
+        function mostrarProximoSlide() {
+            const slides = document.querySelectorAll('.slide');
+            
+            if (slides.length === 0) return;
+            
+            // Remove classe active do slide atual
+            slides.forEach(slide => {
+                if (slide.classList.contains('active')) {
+                    slide.classList.add('exit');
+                    slide.classList.remove('active');
+                }
+            });
+            
+            // Incrementa índice
+            currentIndex = (currentIndex + 1) % eventos.length;
+            
+            // Ativa próximo slide
+            setTimeout(() => {
+                slides.forEach(slide => slide.classList.remove('exit'));
+                slides[currentIndex].classList.add('active');
+                animarProgress();
+            }, 100);
+        }
+
+        // Função para renderizar todos os slides
+        function renderizarSlides() {
+            const container = document.getElementById('container');
+            const loading = document.getElementById('loading');
+            
+            // Remove loading e slides antigos
+            if (loading) loading.remove();
+            container.innerHTML = '';
+            
+            // Cria todos os slides
+            eventos.forEach((evento, index) => {
+                const slide = criarSlide(evento);
+                if (index === 0) slide.classList.add('active');
+                container.appendChild(slide);
+            });
+            
+            // Inicia animação da barra de progresso
+            animarProgress();
+        }
+
+        // Função para iniciar slideshow
+        function iniciarSlideshow() {
+            currentIndex = 0;
+            
+            // Para intervalo anterior se existir
+            if (slideInterval) clearInterval(slideInterval);
+            
+            // Renderiza slides
+            renderizarSlides();
+            
+            // Inicia novo intervalo
+            if (eventos.length > 1) {
+                slideInterval = setInterval(mostrarProximoSlide, SLIDE_DURATION);
+            }
+        }
+
+        // Função para atualizar eventos
+        async function atualizarEventos() {
+            const sucesso = await fetchEventos();
+            if (sucesso && eventos.length > 0) {
+                iniciarSlideshow();
+            }
+        }
+
+        // Inicialização
+        async function init() {
+            console.log('🚀 Iniciando sistema de eventos OAB Piauí');
+            await atualizarEventos();
+            
+            // Atualiza eventos periodicamente
+            setInterval(atualizarEventos, REFRESH_INTERVAL);
+        }
+
+        // Inicia quando a página carregar
+        window.addEventListener('load', init);
+
+        // Previne que a tela durma
+        if ('wakeLock' in navigator) {
+            let wakeLock = null;
+            const requestWakeLock = async () => {
+                try {
+                    wakeLock = await navigator.wakeLock.request('screen');
+                    console.log('🔒 Wake Lock ativado - tela não vai desligar');
+                } catch (err) {
+                    console.error('❌ Wake Lock error:', err);
+                }
+            };
+            requestWakeLock();
+            
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState === 'visible') {
+                    requestWakeLock();
+                }
+            });
+        }
+    </script>
+</body>
+</html>
